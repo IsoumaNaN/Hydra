@@ -1,12 +1,5 @@
-# Dependencies
-node_modules/
-
-# Frontend build output
-dist/
-
 # Rust build artifacts
-src-tauri/target/
-target/
+/target
 
 # Database & runtime files
 *.db

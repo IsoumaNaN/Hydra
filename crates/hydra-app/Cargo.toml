@@ -1,0 +1,40 @@
+[package]
+name = "hydra"
+version = "0.1.0"
+description = "Hydra — Pure Rust Native Windows 11 Command Launcher"
+edition = "2021"
+
+[[bin]]
+name = "hydra"
+path = "src/main.rs"
+
+[dependencies]
+hydra-core = { path = "../hydra-core" }
+iced = { version = "0.14", features = ["wgpu", "tokio", "image", "svg", "canvas", "advanced"] }
+raw-window-handle = "0.6"
+global-hotkey = "0.11"
+tray-icon = "0.28"
+rfd = "0.18"
+single-instance = "0.3"
+auto-launch = "0.6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Controls",
+    "Win32_System_Threading",
+] }
+
+[build-dependencies]
+winresource = "0.1"

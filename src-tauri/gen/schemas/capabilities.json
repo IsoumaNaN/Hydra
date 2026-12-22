@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"Default capabilities for Hydra main launcher window","local":true,"windows":["main"],"permissions":["core:default","global-shortcut:default","autostart:default","dialog:default"]}}
