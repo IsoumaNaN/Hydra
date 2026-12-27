@@ -1,0 +1,125 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0; defaults to v<crate version>)"
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark as pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Build & Publish Windows x64 Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if ($env:REF_TYPE -eq "tag") {
+            $tag = $env:REF_NAME
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = $env:INPUT_TAG.Trim()
+          } else {
+            $match = Select-String -Path "crates/hydra-app/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+            if (-not $match) {
+              throw "Failed to read version from crates/hydra-app/Cargo.toml"
+            }
+            $tag = "v$($match.Matches[0].Groups[1].Value)"
+          }
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$') {
+            throw "Invalid release tag '$tag'. Expected format like v0.1.0 or v0.1.0-beta.1"
+          }
+          $isPre = ($env:INPUT_PRERELEASE -eq "true") -or ($tag -match '-')
+          $makeLatest = if ($isPre) { "false" } else { "true" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$($isPre.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "make_latest=$makeLatest" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved release tag: $tag (prerelease=$isPre, make_latest=$makeLatest)"
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Run Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build release binary (x86_64-pc-windows-msvc)
+        run: cargo build --release --locked --bin hydra --target x86_64-pc-windows-msvc
+
+      - name: Package release assets & SHA-256 checksums
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $bin = "target/x86_64-pc-windows-msvc/release/hydra.exe"
+          if (-not (Test-Path $bin)) {
+            throw "Release binary not found at $bin"
+          }
+
+          $outDir = "release-assets"
+          $zipStage = "release-stage"
+          New-Item -ItemType Directory -Force -Path $outDir, $zipStage | Out-Null
+
+          $exeName = "hydra-windows-x64.exe"
+          $zipName = "hydra-$tag-windows-x64.zip"
+
+          Copy-Item -Path $bin -Destination (Join-Path $outDir $exeName) -Force
+          Copy-Item -Path $bin -Destination (Join-Path $zipStage "hydra.exe") -Force
+          Copy-Item -Path "README.md" -Destination (Join-Path $zipStage "README.md") -Force
+
+          Compress-Archive -Path "$zipStage/*" -DestinationPath (Join-Path $outDir $zipName) -Force
+
+          $hashes = Get-ChildItem -Path $outDir -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          $hashes | Out-File -FilePath (Join-Path $outDir "SHA256SUMS.txt") -Encoding ascii
+
+          Get-ChildItem -Path $outDir | Select-Object Name, Length
+          Get-Content -Path (Join-Path $outDir "SHA256SUMS.txt")
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Hydra ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          make_latest: ${{ steps.meta.outputs.make_latest }}
+          files: |
+            release-assets/hydra-windows-x64.exe
+            release-assets/hydra-${{ steps.meta.outputs.tag }}-windows-x64.zip
+            release-assets/SHA256SUMS.txt
