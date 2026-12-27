@@ -1087,6 +1087,7 @@ fn open_containing_folder(path: &Path) -> Result<(), String> {
                 .map_err(|e| format!("Failed to launch Explorer: {e}"))?;
         } else {
             Command::new("explorer.exe")
+                // shift-left:ignore RS-SQL-FORMAT -- Windows Explorer /select flag, not SQL
                 .raw_arg(format!("/select,\"{path_str}\""))
                 .spawn()
                 .map_err(|e| format!("Failed to launch Explorer: {e}"))?;
@@ -1128,25 +1129,27 @@ mod win {
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     pub fn shell_execute(target: &str, verb: &str) -> Result<(), String> {
-        unsafe {
-            let h_verb = HSTRING::from(verb);
-            let h_target = HSTRING::from(target);
-            let hinst = ShellExecuteW(
+        let h_verb = HSTRING::from(verb);
+        let h_target = HSTRING::from(target);
+        // SAFETY: `h_verb` and `h_target` own valid NUL-terminated UTF-16 buffers that stay
+        // alive across the synchronous `ShellExecuteW` call; optional params are NULL.
+        let hinst = unsafe {
+            ShellExecuteW(
                 HWND::default(),
                 PCWSTR(h_verb.as_ptr()),
                 PCWSTR(h_target.as_ptr()),
                 PCWSTR::null(),
                 PCWSTR::null(),
                 SW_SHOWNORMAL,
-            );
-            if (hinst.0 as isize) <= 32 {
-                Err(format!(
-                    "ShellExecuteW('{verb}', '{target}') failed with code {}",
-                    hinst.0 as isize
-                ))
-            } else {
-                Ok(())
-            }
+            )
+        };
+        if (hinst.0 as isize) <= 32 {
+            Err(format!(
+                "ShellExecuteW('{verb}', '{target}') failed with code {}",
+                hinst.0 as isize
+            ))
+        } else {
+            Ok(())
         }
     }
 }
@@ -1335,12 +1338,14 @@ mod tests {
         let results = provider.search(&query, &ctx);
         let elapsed = start.elapsed();
 
+        let max_ms: u128 = if cfg!(debug_assertions) { 150 } else { 25 };
         assert!(!results.is_empty());
         assert_eq!(results[0].title, "Hydra_Release_Plan_2026.md");
         assert!(
-            elapsed.as_millis() < 25,
-            "50k entry search took {}ms (expected <25ms)",
-            elapsed.as_millis()
+            elapsed.as_millis() < max_ms,
+            "50k entry search took {}ms (expected <{}ms)",
+            elapsed.as_millis(),
+            max_ms
         );
     }
 
